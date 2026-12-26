@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 const R = createRequire(import.meta.url)('../pp-revenue.js');
-const seed = () => JSON.parse(readFileSync(new URL('../data/revenue.json', import.meta.url), 'utf8')).companies['7828'];
+const seed = () => JSON.parse(readFileSync(new URL('./fixtures/revenue.json', import.meta.url), 'utf8')).companies['7828'];
 const near = (a, b, tol = 0.05) => assert.ok(Math.abs(a - b) <= tol, `${a} ≠ ${b}`);
 const TODAY = '2026-11-05';
 

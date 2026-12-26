@@ -1,0 +1,40 @@
+name: Fetch market events
+
+# 全市場事件（法說會、股東會、除權息、美股財報）與基本面（月營收、本益比）。
+# 只抓全市場公開資料，不含任何個人持股；網頁端依庫存與自選股篩選。
+on:
+  schedule:
+    - cron: '23 1 * * *'     # 09:23 台北
+    - cron: '23 11 * * *'    # 19:23 台北
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fetch-market
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Fetch
+        run: node scripts/fetch-market.mjs
+      - name: Commit
+        run: |
+          git config user.name "pptools-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/events.json data/fundamentals.json
+          git diff --cached --quiet && exit 0
+          git commit -m "chore(data): 自動更新市場事件 [skip ci]"
+          for i in 1 2 3 4; do
+            git push && exit 0
+            sleep $((i * 5))
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+          done
+          exit 1

@@ -53,8 +53,12 @@
             if (closes.length) price = closes[closes.length - 1];
         }
         if (price == null || isNaN(price)) throw new Error('no price');
-        const prev = meta.chartPreviousClose != null ? meta.chartPreviousClose : meta.previousClose;
         const date = meta.regularMarketTime ? new Date((meta.regularMarketTime + (meta.gmtoffset || 0)) * 1000).toISOString().slice(0, 10) : null;
+        // 昨收取日線中「報價日之前」的最後一根；chartPreviousClose 是查詢區間（5 日）開始前的收盤，不能當昨收
+        let prev = null;
+        const ts = r.timestamp || [], cl = (((r.indicators || {}).quote || [])[0] || {}).close || [];
+        ts.forEach((x, i) => { if (cl[i] != null && date && new Date((x + (meta.gmtoffset || 0)) * 1000).toISOString().slice(0, 10) < date) prev = cl[i]; });
+        if (prev == null) prev = meta.previousClose;
         return { price: Number(price), prevClose: prev != null ? Number(prev) : null, date };
     }
 
@@ -243,5 +247,5 @@
         return msg;
     }
 
-    root.PPQuotes = { fetchQuotes, history, tradingViewSymbol, quoteFor, statusText, quoteDates, yahooQuote, fetchJsonViaProxy, keyOf };
+    root.PPQuotes = { loadSnapshot, snapQuote, fetchQuotes, history, tradingViewSymbol, quoteFor, statusText, quoteDates, yahooQuote, fetchJsonViaProxy, keyOf };
 })(typeof window !== 'undefined' ? window : globalThis);
