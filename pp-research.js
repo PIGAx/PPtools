@@ -16,11 +16,12 @@
     return Object.assign(empty(), o || {});
   }
 
-  /* ── 財報：FinMind 長表 → 每季一列。數值若為年初至今累計，用月營收判斷後轉單季 ── */
+  /* ── 財報：FinMind 長表 → 每季一列。數值若為年初至今累計，用月營收判斷後轉單季 ──
+     興櫃公司只公布半年報與年報：沒有 Q1 的 Q2 是上半年合計（記為 H1）、「全年」記為 FY，兩者只進年度、不進單季 */
   const TYPE = { rev: ['Revenue'], gp: ['GrossProfit'], op: ['OperatingIncome'], ni: ['EquityAttributableToOwnersOfParent', 'IncomeAfterTaxes', 'IncomeAfterTax'], eps: ['EPS'] };
   function parseFin(rows) {
     const by = {};
-    (rows || []).forEach(r => { const m = String(r.date).match(/^(\d{4})-(\d{2})/); if (!m) return; const q = m[1] + 'Q' + Math.ceil(+m[2] / 3); (by[q] = by[q] || {})[r.type] = num(r.value); });
+    (rows || []).forEach(r => { const m = String(r.date).match(/^(\d{4})-(\d{2})/); if (!m) return; const q = m[1] + (r.fy || /全年/.test(r.origin_name || '') ? 'FY' : 'Q' + Math.ceil(+m[2] / 3)); (by[q] = by[q] || {})[r.type] = num(r.value); });
     const out = {};
     Object.entries(by).forEach(([q, t]) => {
       const x = {}; Object.entries(TYPE).forEach(([k, names]) => { const n = names.find(z => t[z] != null); x[k] = n ? (k === 'eps' ? t[n] : t[n] / 1e8) : null; });
@@ -31,9 +32,11 @@
   function singleQuarters(fin, monthly) {
     const mv = {}; (monthly || []).forEach(m => { mv[m.ym] = m.rev / 100; });
     const mo = q => { const a = R.quarterMonths(q).map(y => mv[y]); return a.every(v => v != null) ? sum(a) : null; };
-    const out = {};
+    const out = {}, part = {};
     Object.keys(fin).sort().forEach(q => {
+      if (/FY$/.test(q)) { part[q] = fin[q]; return; }
       const y = q.slice(0, 4), n = +q[5], x = fin[q];
+      if (n === 2 && !fin[y + 'Q1'] && x.rev != null && !(mo(q) != null && Math.abs(x.rev - mo(q)) < x.rev * 0.02)) { part[y + 'H1'] = x; return; }
       if (n === 1 || x.rev == null) { out[q] = x; return; }
       const own = mo(q), all = [1, 2, 3, 4].slice(0, n).map(i => mo(y + 'Q' + i)), ytd = all.every(v => v != null) ? sum(all) : null;
       if (own == null || ytd == null || Math.abs(x.rev - own) <= Math.abs(x.rev - ytd)) { out[q] = x; return; }
@@ -42,12 +45,15 @@
       const z = {}; Object.keys(x).forEach(k => { z[k] = x[k] == null || prior.some(p => p[k] == null) ? null : x[k] - sum(prior.map(p => p[k])); });
       out[q] = z;
     });
-    return out;
+    return { q: out, part };
   }
-  function yearsOf(quarters) {
+  function yearsOf(quarters, part) {
     const by = {}; Object.entries(quarters).forEach(([q, x]) => { (by[q.slice(0, 4)] = by[q.slice(0, 4)] || []).push(x); });
+    Object.keys(part || {}).forEach(k => { by[k.slice(0, 4)] = by[k.slice(0, 4)] || []; });
     const out = {};
-    Object.entries(by).forEach(([y, a]) => { if (a.length !== 4) return; const o = {}; ['rev', 'gp', 'op', 'ni', 'eps'].forEach(k => { o[k] = a.some(x => x[k] == null) ? null : sum(a.map(x => x[k])); }); out[y] = o; });
+    Object.entries(by).forEach(([y, a]) => {
+      const p = part || {}; if (p[y + 'FY']) { out[y] = Object.assign({}, p[y + 'FY']); return; }
+      if (p[y + 'H1'] && quarters[y + 'Q3'] && quarters[y + 'Q4']) a = [p[y + 'H1'], quarters[y + 'Q3'], quarters[y + 'Q4']]; else if (a.length !== 4) return; const o = {}; ['rev', 'gp', 'op', 'ni', 'eps'].forEach(k => { o[k] = a.some(x => x[k] == null) ? null : sum(a.map(x => x[k])); }); out[y] = o; });
     return out;
   }
   const gmOf = x => (x && x.gm != null ? x.gm : x && x.gp != null && x.rev > 0 ? x.gp / x.rev * 100 : null);
@@ -179,7 +185,7 @@
       const same = res.memos.find(m => m.t === e.t && m.m === e.m && (m.d === e.d || (e.was && m.d === e.was && m.st === '會前')));
       if (same) { if (same.d !== e.d) { same.was = same.d; same.d = e.d; n++; } return; }
       if (res.skip.includes(e.t + e.d)) return;
-      res.memos.push(newMemo({ t: e.t, m: e.m, d: e.d, ti: e.x || '法人說明會', auto: 1 })); n++;
+      res.memos.push(newMemo({ t: e.t, m: e.m, d: e.d, ti: e.x || '法人說明會', g: e.g || '', auto: 1 })); n++;
     });
     return n;
   }
@@ -212,8 +218,9 @@
     res.migrated.est = new Date().toISOString();
   }
 
-  /* 重要總經日程：只放已核對的日期。聯準會 2026-11-12 修訂過 2027 年日程，後續場次與非農待核對後再補 */
-  const MACRO = [['2026-12-16', 'FOMC 利率決議'], ['2026-12-17', '台灣央行理監事會'], ['2027-01-13', '美國 12 月 CPI'], ['2027-01-27', 'FOMC 利率決議'], ['2027-02-11', '美國 1 月 CPI'], ['2027-03-10', '美國 2 月 CPI']];
+  /* 重要總經日程：只放已核對的日期（聯準會 2026-11-12 修訂版）；非農與台灣央行 2027 年日期待官方公布或核對後再補 */
+  const MACRO = [['2026-12-16', 'FOMC 利率決議'], ['2026-12-17', '台灣央行理監事會'], ['2027-01-13', '美國 12 月 CPI'], ['2027-01-27', 'FOMC 利率決議'], ['2027-02-11', '美國 1 月 CPI'], ['2027-03-10', '美國 2 月 CPI'],
+    ['2027-03-17', 'FOMC 利率決議'], ['2027-04-28', 'FOMC 利率決議'], ['2027-06-09', 'FOMC 利率決議'], ['2027-07-28', 'FOMC 利率決議'], ['2027-09-15', 'FOMC 利率決議'], ['2027-10-27', 'FOMC 策略會議（不做利率決議）'], ['2027-11-17', 'FOMC 利率決議']];
   const api = { KEY, empty, load, parseFin, singleQuarters, yearsOf, gmOf, gpOf, growth, mergeMonthly, consensus, parseEstimate, defaultAs, project, impliedShares, reach, SC, FIELDS, SECTIONS, newMemo, parseMemo, assemble, syncMemos, migrateSectors, migrateEstimates, MACRO, uid };
   if (node) module.exports = api; else root.PPResearch = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -21,7 +21,7 @@ const codeOf = r => String(R.pick(r, ['公司代號', 'SecuritiesCompanyCode', '
 const stock = c => /^\d{4,6}[A-Z]?$/.test(c);
 
 export function parseMeeting(rows) {
-  return rows.map(r => ({ d: isoDate(R.pick(r, ['股東常(臨時)會日期-日期', /會日期|開會日期|MeetingDate/])), k: '股東會', t: codeOf(r), m: 'TW', x: /臨時/.test(String(R.pick(r, [/常\(臨時\)會日期-常|會議?類別|性質/]) ?? '')) ? '股東臨時會' : '股東會' })).filter(e => e.d && stock(e.t));
+  return rows.map(r => ({ d: isoDate(R.pick(r, ['股東常(臨時)會日期-日期', /會日期|開會日期|MeetingDate/])), k: '股東會', t: codeOf(r), m: 'TW', x: /臨時/.test(String(R.pick(r, ['股東常(臨時)會日期-常或臨時', '股東常(臨時)會', /常或臨時/]) ?? '')) ? '股東臨時會' : '股東會' })).filter(e => e.d && stock(e.t));
 }
 export function parseExDiv(rows) {
   return rows.map(r => {
@@ -37,7 +37,7 @@ export function parseCalls(html) {
     const td = (tr.match(/<td[\s\S]*?<\/td>/gi) || []).map(strip);
     if (td.length < 4 || !stock(td[0])) continue;
     const d = isoDate(td[2]); if (!d) continue;
-    out.push({ d, k: '法說', t: td[0], m: 'TW', x: '法人說明會' + (/\d{1,2}:\d{2}/.test(td[3]) ? ' ' + td[3].match(/\d{1,2}:\d{2}/)[0] : '') });
+    out.push({ d, k: '法說', t: td[0], m: 'TW', x: '法人說明會' + (/\d{1,2}:\d{2}/.test(td[3]) ? ' ' + td[3].match(/\d{1,2}:\d{2}/)[0] : ''), ...(td[5] ? { g: td[5].slice(0, 60) } : {}) });
   }
   return out;
 }
@@ -65,29 +65,31 @@ export function mergeEvents(old, fresh, okSources, today) {
 }
 
 async function get(url, opt = {}) {
-  const r = await fetch(url, { ...opt, headers: { 'User-Agent': UA, Accept: '*/*', ...opt.headers }, signal: AbortSignal.timeout(40000) });
+  const r = await fetch(url, { ...opt, headers: { 'User-Agent': UA, Accept: '*/*', ...opt.headers }, signal: AbortSignal.timeout(90000) });
   if (!r.ok) throw new Error('HTTP ' + r.status); return r;
 }
-const rows = async u => { const j = await (await get(u)).json(); if (!Array.isArray(j)) throw new Error('回應不是陣列'); return j; };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const rows = async (u, again = 1) => {
+  try { const j = await (await get(u)).json(); if (!Array.isArray(j)) throw new Error('回應不是陣列'); return j; }
+  catch (e) { if (!again) throw e; await wait(5000); return rows(u, 0); }
+};
 const plus = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 
-async function calls(kind, today) {
-  let out = [];
-  for (let i = 0; i < 3; i++) {
-    const ym = R.addMonths(today.slice(0, 7), i);
-    const h = await (await get('https://mopsov.twse.com.tw/mops/web/ajax_t100sb02_1', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ encodeURIComponent: '1', step: '1', firstin: '1', off: '1', TYPEK: kind, year: String(+ym.slice(0, 4) - 1911), month: ym.slice(5), co_id: '' }).toString() })).text();
-    if (!/<table/i.test(h) && !/查無/.test(h)) throw new Error('回應格式不符：' + h.replace(/\s+/g, ' ').slice(0, 80));
-    out = out.concat(parseCalls(h)); await new Promise(r => setTimeout(r, 3000));
-  }
-  return out;
+/* 觀測站會擋短時間內的連續查詢：每次間隔 10 秒，按月分開記錄；被擋就保留上次的資料，等下次排程，不重試 */
+async function calls(kind, ym) {
+  await wait(10000);
+  const h = await (await get('https://mopsov.twse.com.tw/mops/web/ajax_t100sb02_1', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ encodeURIComponent: '1', step: '1', firstin: '1', off: '1', TYPEK: kind, year: String(+ym.slice(0, 4) - 1911), month: ym.slice(5), co_id: '' }).toString() })).text();
+  if (/SECURITY REASONS/i.test(h)) throw new Error('網站暫時拒絕查詢');
+  if (!/<table/i.test(h) && !/查無|沒有資料/.test(h)) throw new Error('回應格式不符：' + h.replace(/<[^>]+>|\s+/g, ' ').slice(0, 80));
+  return parseCalls(h);
 }
 async function nasdaq(kind, today, days) {
   let out = [];
   for (let i = 0; i <= days; i++) {
     const d = plus(today, i), w = new Date(d).getUTCDay(); if (w === 0 || w === 6) continue;
     out = out.concat(parseNasdaq(await (await get(`https://api.nasdaq.com/api/calendar/${kind === '財報' ? 'earnings' : 'dividends'}?date=${d}`)).json(), d, kind));
-    await new Promise(r => setTimeout(r, 300));
+    await wait(300);
   }
   return out;
 }
@@ -98,18 +100,23 @@ async function main() {
   const ev = await read(EV, { events: [], sources: {} }), fu = await read(FU, { rev: {}, per: {}, sources: {} });
   const S = [
     ['股東會（上市）', async () => parseMeeting(await rows('https://openapi.twse.com.tw/v1/opendata/t187ap38_L'))],
-    ['股東會（上櫃）', async () => parseMeeting(await rows('https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap38_O'))],
+    ['股東會（上櫃）', async () => parseMeeting(await rows('https://www.tpex.org.tw/openapi/v1/t187ap41_O'))],
     ['除權息（上市）', async () => parseExDiv(await rows('https://openapi.twse.com.tw/v1/exchangeReport/TWT48U_ALL'))],
     ['除權息（上櫃）', async () => parseExDiv(await rows('https://www.tpex.org.tw/openapi/v1/tpex_exright_prepost'))],
-    ['法說會（上市）', () => calls('sii', today)], ['法說會（上櫃）', () => calls('otc', today)],
+    ...[0, 1, 2].flatMap(i => { const ym = R.addMonths(today.slice(0, 7), i); return [['sii', '上市'], ['otc', '上櫃']].map(([k, n]) => [`法說會（${n}）${ym}`, () => calls(k, ym)]); }),
     ['美股財報', () => nasdaq('財報', today, 45)], ['美股除息', () => nasdaq('除權息', today, 30)]
   ];
   const ok = new Set(); let fresh = [];
-  for (const [name, fn] of S) {
-    try { const e = (await fn()).filter(x => x.d >= today).map(x => ({ ...x, s: name })); fresh = fresh.concat(e); ok.add(name); ev.sources[name] = { ok: true, at, n: e.length }; }
-    catch (e) { ev.sources[name] = { ...(ev.sources[name] || {}), ok: false, err: String(e.message).slice(0, 120), errAt: at }; }
-    console.log(name, JSON.stringify(ev.sources[name]));
-  }
+  Object.keys(ev.sources).forEach(k => { if (!S.some(x => x[0] === k)) delete ev.sources[k]; });
+  /* 不同網站平行、同一網站依序 */
+  const host = n => (/法說/.test(n) ? 'mops' : /美股/.test(n) ? 'nasdaq' : /上櫃/.test(n) ? 'tpex' : 'twse');
+  await Promise.all(['mops', 'nasdaq', 'tpex', 'twse'].map(async h => {
+    for (const [name, fn] of S.filter(x => host(x[0]) === h)) {
+      try { const e = (await fn()).filter(x => x.d >= today).map(x => ({ ...x, s: name })); fresh = fresh.concat(e); ok.add(name); ev.sources[name] = { ok: true, at, n: e.length }; }
+      catch (e) { ev.sources[name] = { ...(ev.sources[name] || {}), ok: false, err: String(e.message).replace(/\s*<!DOCTYPE.*/, '').slice(0, 120), errAt: at }; }
+      console.log(name, JSON.stringify(ev.sources[name]));
+    }
+  }));
   ev.events = mergeEvents(ev.events, fresh, ok, today); ev.generatedAt = at;
   let good = ok.size;
   const F = [

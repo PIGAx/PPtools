@@ -13,8 +13,14 @@ test('累計達成率：剩餘月均遠低於近期 → 預估偏舊；反之達
 test('財報累計值轉單季；單季值原樣保留', () => {
   const mon = []; for (let i = 1; i <= 6; i++) mon.push({ ym: '2026-0' + i, rev: 100 });
   const fin = X.parseFin([['2026-03-31', 'Revenue', 3e8], ['2026-06-30', 'Revenue', 6e8], ['2026-03-31', 'EPS', 1], ['2026-06-30', 'EPS', 2.5]].map(([date, type, value]) => ({ date, type, value })));
-  assert.deepEqual([X.singleQuarters(fin, mon)['2026Q2'].rev, X.singleQuarters(fin, mon)['2026Q2'].eps], [3, 1.5]);
-  fin['2026Q2'].rev = 3.05; near(X.singleQuarters(fin, mon)['2026Q2'].rev, 3.05);
+  assert.deepEqual([X.singleQuarters(fin, mon).q['2026Q2'].rev, X.singleQuarters(fin, mon).q['2026Q2'].eps], [3, 1.5]);
+  fin['2026Q2'].rev = 3.05; near(X.singleQuarters(fin, mon).q['2026Q2'].rev, 3.05);
+});
+test('興櫃公司：全年與上半年合計只進年度，不當成單季', () => {
+  const row = (date, value, origin_name = '營業收入') => ({ date, type: 'Revenue', value, origin_name });
+  const s = X.singleQuarters(X.parseFin([row('2024-12-31', 4.06e8, '營業收入（全年）'), row('2025-06-30', 1.65e8), row('2025-09-30', 1.57e8), row('2025-12-31', 3.94e8)]), [{ ym: '2025-04', rev: 0.4 }, { ym: '2025-05', rev: 31 }, { ym: '2025-06', rev: 33 }]);
+  assert.deepEqual(Object.keys(s.q), ['2025Q3', '2025Q4']); const y = X.yearsOf(s.q, s.part); near(y['2024'].rev, 4.06); near(y['2025'].rev, 7.16);
+  s.q['2025Q2'] = { rev: 0.65, gp: null, op: null, ni: null, eps: null, part: true }; near(X.yearsOf(s.q, s.part)['2025'].rev, 7.16);
 });
 test('情境模型與共識', () => {
   const p = X.project({ years: ['2026', '2027'], g: [100, 50], gm: [70, 70], ox: [20, 20], tx: [20, 20] }, 10, 0.5);
@@ -46,7 +52,7 @@ test('族群筆記轉移：股票進自選、筆記保留、只做一次', () =>
 });
 test('抓取解析：日期、法說會、除權息、股東會、Nasdaq', () => {
   assert.equal(isoDate('116/01/20'), '2027-01-20'); assert.equal(isoDate('1160120'), '2027-01-20'); assert.equal(isoDate('20270120'), '2027-01-20'); assert.equal(isoDate('--'), null);
-  assert.deepEqual(parseCalls('<tr><th>x</th></tr><tr><td>7828</td><td>創新</td><td>116/01/20 至 116/01/21</td><td>14:00</td><td>台北</td></tr>'), [{ d: '2027-01-20', k: '法說', t: '7828', m: 'TW', x: '法人說明會 14:00' }]);
+  assert.deepEqual(parseCalls('<tr><th>x</th></tr><tr><td>7828</td><td>創新</td><td>116/01/20 至 116/01/21</td><td>14:00</td><td>台北</td><td>營運概況</td></tr>'), [{ d: '2027-01-20', k: '法說', t: '7828', m: 'TW', x: '法人說明會 14:00', g: '營運概況' }]);
   assert.equal(parseExDiv([{ Date: '1160120', Code: '2330', Exdividend: '息', CashDividend: '5.0' }])[0].x, '除息 現金股利 5 元');
   assert.equal(parseMeeting([{ 公司代號: '2330', '股東常(臨時)會日期-日期': '1160603' }])[0].d, '2027-06-03');
   assert.equal(parseNasdaq({ data: { rows: [{ symbol: 'NVDA', time: 'time-after-hours' }] } }, '2027-02-24', '財報')[0].x, '財報公布（盤後）');

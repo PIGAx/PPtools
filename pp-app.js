@@ -58,7 +58,7 @@ function company(t) {
   return R.withManual(c, man);
 }
 function quarters(t, c) {
-  const q = X.singleQuarters(X.parseFin((fin[t] || {}).fin), c.monthly);
+  const sq = X.singleQuarters(X.parseFin((fin[t] || {}).fin), c.monthly), q = sq.q;
   const mv = {}; c.monthly.forEach(m => { mv[m.ym] = m.rev / 100; });
   const ks = new Set([...Object.keys(c.quarters || {}), ...c.monthly.map(m => R.quarterOf(m.ym))]);
   ks.forEach(k => {
@@ -67,10 +67,10 @@ function quarters(t, c) {
     else { if (q[k].rev == null) q[k].rev = rev; if (q[k].eps == null && eps != null) q[k].eps = eps; }
   });
   Object.keys(q).forEach(k => { if (q[k].rev == null && q[k].eps == null) delete q[k]; });
-  return q;
+  return { q, part: sq.part };
 }
 function finView(t) {
-  const c = company(t), q = quarters(t, c), y = X.yearsOf(q), cur = +today().slice(0, 4), est = res.est[K(t)] || { src: [] };
+  const c = company(t), qs = quarters(t, c), q = qs.q, y = X.yearsOf(q, qs.part), cur = +today().slice(0, 4), est = res.est[K(t)] || { src: [] };
   if (est.base && est.base.rev > 0 && !y[est.base.year]) y[est.base.year] = { rev: est.base.rev };
   Object.entries(c.priorYearTotal || {}).forEach(([k, v]) => { y[k] = y[k] || {}; if (y[k].rev == null) y[k].rev = v / 100; });
   const done = Object.keys(y).filter(k => y[k].rev != null && +k < cur).sort(), last = done[done.length - 1] || null;
@@ -91,7 +91,7 @@ async function loadFin(t, force) {
   };
   const [a, b] = await Promise.allSettled([one('TaiwanStockFinancialStatements'), one('TaiwanStockMonthRevenue')]);
   const want = new Set(['Revenue', 'GrossProfit', 'OperatingIncome', 'EquityAttributableToOwnersOfParent', 'IncomeAfterTaxes', 'IncomeAfterTax', 'EPS']);
-  const n = { at: Date.now(), fin: a.status === 'fulfilled' ? a.value.filter(r => want.has(r.type)).map(r => ({ date: r.date, type: r.type, value: r.value })) : (h || {}).fin,
+  const n = { at: Date.now(), fin: a.status === 'fulfilled' ? a.value.filter(r => want.has(r.type)).map(r => ({ date: r.date, type: r.type, value: r.value, ...(/全年/.test(r.origin_name || '') ? { fy: 1 } : {}) })) : (h || {}).fin,
     rev: b.status === 'fulfilled' ? b.value.map(r => ({ revenue_year: r.revenue_year, revenue_month: r.revenue_month, revenue: r.revenue })) : (h || {}).rev };
   const err = a.status === 'rejected' || b.status === 'rejected';
   fin[t] = Object.assign({ err: err ? '財報來源暫時連不上' : '' }, n);
@@ -106,7 +106,7 @@ const events = () => X.assemble({ names: names(), market: D.ev, custom: get(CK, 
 const upcoming = ev => ev.filter(e => e.d >= today());
 const grp = a => a.reduce((o, e) => { const g = e.src === 'calc' && !e.done && o.find(z => z.d === e.d && z.k === e.k && z.x === e.x && z.src === 'calc'); g ? g.ts.push(e.t) : o.push(Object.assign({}, e, { ts: e.t ? [e.t] : [] })); return o; }, []);
 const tabOf = k => ({ 營收: 'rev', 財報: 'fa' }[k] || 'des');
-const evl = (a, n = 99) => grp(a).slice(0, n).map(e => `<div class="ev"><span>${e.d.slice(5)} ${wk(e.d)}</span><span class="tag ${e.k === '法說' ? 'b' : e.k === '總經' ? 'w' : ''}">${e.k}</span><span>${e.ts.map(t => `<button class="lk tk" data-a="${e.memo ? 'memo' : 'open'}" data-id="${esc(e.memo || '')}" data-t="${esc(t)}" data-tab="${tabOf(e.k)}">${esc(t)}</button> `).join('')}${esc(e.x)}${e.was ? ` <span class="tag w">改期，原 ${esc(e.was.slice(5))}</span>` : ''} <span class="mut">${days(e.d) > 0 ? days(e.d) + ' 天後' : days(e.d) === 0 ? '今天' : '已過'}${e.src === 'calc' && !e.done ? '，推算期限' : ''}</span>${e.cid ? ` <button class="lk" data-a="evx" data-id="${esc(e.cid)}">刪除</button>` : ''}</span></div>`).join('') || '<p class="nt">沒有符合的事件</p>';
+const evl = (a, n = 99) => grp(a).slice(0, n).map(e => `<div class="ev"><span>${e.d.slice(5)} ${wk(e.d)}</span><span class="tag ${e.k === '法說' ? 'b' : e.k === '總經' ? 'w' : ''}">${e.k}</span><span>${e.ts.map(t => `<button class="lk tk" data-a="${e.memo ? 'memo' : 'open'}" data-id="${esc(e.memo || '')}" data-t="${esc(t)}" data-tab="${tabOf(e.k)}">${esc(t)}</button> `).join('')}${esc(e.x)}${e.g ? ` <span class="mut" title="${esc(e.g)}">${esc(e.g.replace(/^本公司/, '').slice(0, 22))}${e.g.length > 25 ? '…' : ''}</span>` : ''}${e.was ? ` <span class="tag w">改期，原 ${esc(e.was.slice(5))}</span>` : ''} <span class="mut">${days(e.d) > 0 ? days(e.d) + ' 天後' : days(e.d) === 0 ? '今天' : '已過'}${e.src === 'calc' && !e.done ? '，推算期限' : ''}</span>${e.cid ? ` <button class="lk" data-a="evx" data-id="${esc(e.cid)}">刪除</button>` : ''}</span></div>`).join('') || '<p class="nt">沒有符合的事件</p>';
 
 /* ── 圖 ── */
 function chart(id, data, marks) {          // data: [{x, y}]；marks: [{y, n, c}]
@@ -269,7 +269,7 @@ function calls(t) {
 }
 function memo(m) {
   return `<section class="pn"><h2><button class="lk tk" data-a="open" data-t="${esc(m.t)}" data-tab="des">${esc(m.t)}</button>${esc(info(m.t).name === m.t ? '' : info(m.t).name)}：${esc(m.ti)} <small>${esc(m.d)}</small><span class="r">${U.edit ? '<button class="pri" data-a="msave">儲存</button><button data-a="medit">取消</button>' : `<button data-a="mpaste">貼上匯入</button><button data-a="medit">編輯</button><button data-a="mst">${m.st === '會前' ? '標為已整理' : '改回會前'}</button><button data-a="mdel">刪除</button>`}</span></h2>
-  ${U.edit ? `<div class="bd rw"><label>標題<input id="m-ti" value="${esc(m.ti)}"></label><label>日期<input id="m-d" type="date" value="${esc(m.d)}"></label></div>` : ''}${X.SECTIONS.map(([k, n]) => `<div class="ms"><h3>${n}</h3>${U.edit ? `<textarea id="m-${k}" aria-label="${n}" placeholder="一行一項">${esc(m[k].map(x => (Array.isArray(x) ? x[0] : x)).join('\n'))}</textarea>` : !m[k].length ? `<span class="mut">${k === 'ask' ? '按「編輯」寫下想問的問題' : '會後填寫'}</span>` : k === 'fu' ? `<ul class="c">${m.fu.map((x, i) => `<li><label><input type="checkbox" data-fu="${i}" data-id="${esc(m.id)}" ${x[1] ? 'checked' : ''}><span class="${x[1] ? 'mut' : ''}">${esc(x[0])}</span></label></li>`).join('')}</ul>` : `<ul>${m[k].map(x => `<li>${esc(x)}</li>`).join('')}</ul>`}</div>`).join('')}</section>`;
+  ${U.edit ? `<div class="bd rw"><label>標題<input id="m-ti" value="${esc(m.ti)}"></label><label>日期<input id="m-d" type="date" value="${esc(m.d)}"></label></div>` : ''}${m.g && !U.edit ? `<p class="nt">公告：${esc(m.g)}</p>` : ''}${X.SECTIONS.map(([k, n]) => `<div class="ms"><h3>${n}</h3>${U.edit ? `<textarea id="m-${k}" aria-label="${n}" placeholder="一行一項">${esc(m[k].map(x => (Array.isArray(x) ? x[0] : x)).join('\n'))}</textarea>` : !m[k].length ? `<span class="mut">${k === 'ask' ? '按「編輯」寫下想問的問題' : '會後填寫'}</span>` : k === 'fu' ? `<ul class="c">${m.fu.map((x, i) => `<li><label><input type="checkbox" data-fu="${i}" data-id="${esc(m.id)}" ${x[1] ? 'checked' : ''}><span class="${x[1] ? 'mut' : ''}">${esc(x[0])}</span></label></li>`).join('')}</ul>` : `<ul>${m[k].map(x => `<li>${esc(x)}</li>`).join('')}</ul>`}</div>`).join('')}</section>`;
 }
 
 /* ══ 行事曆 ══ */
