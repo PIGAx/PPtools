@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2027-01-01T02:39:29.801Z",
+  "generatedAt": "2027-01-01T15:13:11.734Z",
   "indices": {
     "TWII": {
       "name": "加權指數",
@@ -8,7 +8,7 @@
       "changePct": -0.62,
       "prevClose": 39075.91,
       "date": "2026-12-31",
-      "asOf": "2027-01-01T02:39:30.749Z",
+      "asOf": "2027-01-01T15:13:12.373Z",
       "source": "TWSE FMTQIK"
     },
     "TWOII": {
@@ -18,14 +18,14 @@
       "changePct": 0.75,
       "prevClose": 299.96,
       "date": "2026-12-31",
-      "asOf": "2027-01-01T02:39:34.870Z",
+      "asOf": "2027-01-01T15:13:26.974Z",
       "source": "TPEX"
     },
     "DJI": {
       "name": "道瓊工業",
       "price": 49520.78,
-      "prevClose": 49962.51,
-      "change": -441.73,
+      "prevClose": 49962.5,
+      "change": -441.72,
       "changePct": -0.8841,
       "currency": "USD",
       "asOf": "2026-12-31T21:30:41.000Z",
@@ -191,7 +191,7 @@
           38842.78125,
           38835.26953125
         ],
-        "prevClose": 39075.91
+        "prevClose": 39075.9
       },
       "month": {
         "labels": [
@@ -245,7 +245,7 @@
           38835.26953125
         ]
       },
-      "asOf": "2027-01-01T02:39:35.104Z"
+      "asOf": "2027-01-01T15:13:27.232Z"
     },
     "TWOII": {
       "intra": {
@@ -320,7 +320,7 @@
           null
         ]
       },
-      "asOf": "2027-01-01T02:39:35.173Z"
+      "asOf": "2027-01-01T15:13:27.303Z"
     }
   },
   "tw": {
@@ -31407,8 +31407,7 @@
         "d": -30,
         "s": 119
       }
-    },
-    "stale": true
+    }
   },
   "us": {
     "AAPL": {
@@ -31522,7 +31521,6 @@
   },
   "errors": [
     "TXF: 所有候選代碼皆無合理報價（WTX&／WTX=F／TXF=F／^TWIIF）",
-    "series TWOII: HTTP 404",
-    "twInst: no data"
+    "series TWOII: HTTP 404"
   ]
 }
